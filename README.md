@@ -38,6 +38,14 @@ tap mic  ── {"type":"stop"} ─────▶  close session
   arrives. The page then plays the held translation in one go, with the model's silent
   gaps between phrases trimmed out. This keeps the translation from talking over the
   speaker.
+- **Captions before the audio:** the translated text is shown on screen the moment it
+  arrives, phrase by phrase while the speaker is still talking; only the translated
+  *audio* waits for the 2.5 s pause. Once the model has recognised a phrase, its
+  translated caption follows in about 0.25 s (0.35 s at most, measured on the deployed
+  app). The model needs a few words of context before it translates, so captions trail
+  the speaker by a phrase rather than by a fixed delay. The audience can read the
+  translation, with the original speech shown above it, before hearing it on the
+  loudspeaker.
 - **Loudspeaker echo:** if the mic hears the translation, the model re-translates the
   English words mixed into Tamil (numbers, loanwords) and loops forever. To prevent that,
   the page sends silence instead of mic audio while translated speech is playing. The mic
