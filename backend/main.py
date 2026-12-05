@@ -24,12 +24,17 @@ _transcript_file.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
 logging.getLogger("transcripts").addHandler(_transcript_file)
 
 app = FastAPI(title="Realtime Voice Translator")
-translator = Translator(api_key=os.environ["GEMINI_API_KEY"])
+_use_vertex = os.getenv("USE_VERTEX_AI", "").lower() in ("1", "true", "yes")
+translator = Translator(
+    api_key=os.getenv("GEMINI_API_KEY"),
+    vertex_project=os.getenv("GOOGLE_CLOUD_PROJECT") if _use_vertex else None,
+    vertex_location=os.getenv("GOOGLE_CLOUD_LOCATION", "global"),
+)
 
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "model": MODEL, "modes": list(MODES)}
+    return {"status": "ok", "model": MODEL, "backends": translator.backend_names, "modes": list(MODES)}
 
 
 @app.websocket("/ws")

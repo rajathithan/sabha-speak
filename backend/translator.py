@@ -14,6 +14,8 @@ when the mic picks it up.
 import asyncio
 import logging
 import os
+import time
+from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from google import genai
@@ -25,6 +27,9 @@ transcripts = logging.getLogger("transcripts")  # written to logs/transcripts.lo
 MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.5-live-translate-preview")
 INPUT_MIME = "audio/pcm;rate=16000"
 MAX_CONNECT_FAILURES = 3
+# After Vertex AI rate-limits us, new sessions go straight to the fallback for this long.
+VERTEX_COOLDOWN_S = float(os.getenv("VERTEX_COOLDOWN_SECONDS", "60"))
+_RATE_LIMIT_MARKERS = ("429", "resource_exhausted", "resource exhausted", "rate limit", "quota")
 
 # mode -> (source label, target BCP-47 code). The model auto-detects the source.
 MODES = {
@@ -70,9 +75,54 @@ def build_config(mode: str, handle: str | None) -> types.LiveConnectConfig:
     )
 
 
+@dataclass
+class Backend:
+    name: str
+    client: genai.Client
+
+
+def is_rate_limit(exc: BaseException) -> bool:
+    """True for quota / rate-limit errors, whether raised as an HTTP 429 APIError or
+    as a Live WebSocket close whose reason carries RESOURCE_EXHAUSTED."""
+    if getattr(exc, "code", None) == 429:
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _RATE_LIMIT_MARKERS)
+
+
 class Translator:
-    def __init__(self, api_key: str):
-        self.client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    """Connects to Live Translate on Vertex AI first and falls back to the Gemini API
+    (API key) when Vertex AI is rate-limited. Either one alone also works."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        vertex_project: str | None = None,
+        vertex_location: str = "global",
+    ):
+        self.backends: list[Backend] = []
+        if vertex_project:
+            # Uses the runtime's service account (Application Default Credentials).
+            self.backends.append(Backend("vertex-ai", genai.Client(
+                vertexai=True, project=vertex_project, location=vertex_location)))
+        if api_key:
+            self.backends.append(Backend("gemini-api", genai.Client(
+                vertexai=False, api_key=api_key, http_options={"api_version": "v1beta"})))
+        if not self.backends:
+            raise RuntimeError("Set GOOGLE_CLOUD_PROJECT with USE_VERTEX_AI=true, or GEMINI_API_KEY")
+        self._vertex_cooldown_until = 0.0
+        log.info("Live Translate backends, in order: %s", ", ".join(b.name for b in self.backends))
+
+    @property
+    def backend_names(self) -> list[str]:
+        return [b.name for b in self.backends]
+
+    def _first_backend(self) -> int:
+        """Index of the backend a new session starts on."""
+        if (len(self.backends) > 1 and self.backends[0].name == "vertex-ai"
+                and time.monotonic() < self._vertex_cooldown_until):
+            return 1
+        return 0
 
     async def interpret(
         self, mode: str, audio: AudioBuffer, send_json: SendJson, send_bytes: SendBytes
@@ -81,13 +131,16 @@ class Translator:
         handle: str | None = None
         pending: bytes | None = None  # chunk whose send failed, retried after reconnect
         failures = 0
+        current = self._first_backend()
 
         while True:
+            backend = self.backends[current]
             try:
-                async with self.client.aio.live.connect(
+                async with backend.client.aio.live.connect(
                     model=MODEL, config=build_config(mode, handle)
                 ) as session:
                     failures = 0
+                    log.info("Live session open on %s (%s)", backend.name, mode)
                     await send_json({"type": "status", "state": "live"})
 
                     async def pump_audio() -> None:
@@ -135,8 +188,17 @@ class Translator:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if is_rate_limit(exc) and current + 1 < len(self.backends):
+                    if backend.name == "vertex-ai":
+                        self._vertex_cooldown_until = time.monotonic() + VERTEX_COOLDOWN_S
+                    nxt = self.backends[current + 1].name
+                    log.warning("%s rate-limited (%s); falling back to %s", backend.name, exc, nxt)
+                    current += 1
+                    handle = None  # resumption handles don't carry across backends
+                    await send_json({"type": "status", "state": "reconnecting"})
+                    continue
                 failures += 1
-                log.warning("Live session ended (%s), attempt %d", exc, failures)
+                log.warning("Live session on %s ended (%s), attempt %d", backend.name, exc, failures)
                 if failures >= MAX_CONNECT_FAILURES:
                     raise
                 await asyncio.sleep(0.5 * failures)

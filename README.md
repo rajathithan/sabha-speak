@@ -26,6 +26,12 @@ tap mic  ── {"type":"stop"} ─────▶  close session
 
 - **Model:** `gemini-3.5-live-translate-preview` auto-detects the source language and
   translates while the speaker talks.
+- **Two routes to the model:** the backend connects through Vertex AI first, using its
+  service account. If Vertex AI answers with a rate-limit error (429 /
+  `RESOURCE_EXHAUSTED`), the session reconnects through the Gemini API with
+  `GEMINI_API_KEY`, and new sessions skip Vertex AI for 60 s
+  (`VERTEX_COOLDOWN_SECONDS`). Other errors are retried on the same route. With only one
+  of the two configured, that one is used.
 - **Consecutive playback:** the model translates phrase by phrase while the speaker talks,
   but the page holds the translated audio until the speaker pauses for 2.5 s. A pause
   means the mic level stays near the room's noise floor and no new input transcript
@@ -72,7 +78,13 @@ start.bat           local quick start on Windows
 GEMINI_API_KEY=...
 # optional
 GEMINI_LIVE_MODEL=gemini-3.5-live-translate-preview
+# optional: use Vertex AI first (needs `gcloud auth application-default login`)
+USE_VERTEX_AI=true
+GOOGLE_CLOUD_PROJECT=<your-gcp-project-id>
+GOOGLE_CLOUD_LOCATION=global
 ```
+
+Without `USE_VERTEX_AI`, the backend uses only the API key.
 
 Quick start on Windows: double-click `start.bat`. It opens the backend (port 8010, or
 `BACKEND_PORT` if set) and frontend (port 5175) in their own windows, then opens the browser.
@@ -115,9 +127,9 @@ The app runs as two Cloud Run services:
 | Service | Access | Runs as | Notes |
 |---|---|---|---|
 | `realtimevoice-frontend` | public (unauthenticated) | `realtimevoice-frontend` SA | serves the SPA, proxies `/api` and `/ws` to the backend |
-| `realtimevoice-backend` | private | `realtimevoice-backend` SA | reads the Gemini API key from Secret Manager |
+| `realtimevoice-backend` | private | `realtimevoice-backend` SA | calls Live Translate on Vertex AI; Gemini API key (Secret Manager) as fallback |
 
-![Google Cloud architecture: public Cloud Run frontend, private Cloud Run backend, Secret Manager, Artifact Registry, Cloud Logging and Gemini Live Translate](diagrams/gcp-architecture.png)
+![Google Cloud architecture: public Cloud Run frontend, private Cloud Run backend, Secret Manager, Artifact Registry, Cloud Logging, Vertex AI (primary) and the Gemini API (fallback)](diagrams/gcp-architecture.png)
 
 The browser connects to `/ws` on the page's own host, so the backend is never reached
 directly. The frontend server fetches an ID token for its service account from the
@@ -128,8 +140,14 @@ has `roles/run.invoker` on the backend; anonymous calls to the backend get a 403
 - **Builds** run in Cloud Build as a dedicated `realtimevoice-build` service account
   (read access to the Cloud Build source bucket, write access to the `realtimevoice`
   repository, log writer). See [deploy/cloudbuild.yaml](deploy/cloudbuild.yaml).
-- **API key** lives in Secret Manager and is exposed to the backend as the
-  `GEMINI_API_KEY` environment variable. Only the backend service account can read it.
+- **Vertex AI (primary):** the backend calls Live Translate on Vertex AI's `global`
+  endpoint as its service account (`roles/aiplatform.user`), so no key is involved and
+  usage is billed to the Google Cloud project. Enabled by the env vars
+  `USE_VERTEX_AI=true`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=global`.
+- **API key (fallback):** lives in Secret Manager and is exposed to the backend as the
+  `GEMINI_API_KEY` environment variable, used only when Vertex AI is rate-limited. Only
+  the backend service account can read it. Pin a version number (`:1`) rather than
+  `latest` so a new or destroyed version never changes the running key unexpectedly.
   No `.env` file goes into either image: `.dockerignore` and `.gcloudignore` exclude it.
 - **Timeouts:** both services use a 3600 s request timeout so long WebSocket sessions
   aren't cut off, plus session affinity.
@@ -151,7 +169,8 @@ Create the secret first (in the console, or with
 
 ```powershell
 gcloud services enable run.googleapis.com artifactregistry.googleapis.com `
-  cloudbuild.googleapis.com secretmanager.googleapis.com iam.googleapis.com
+  cloudbuild.googleapis.com secretmanager.googleapis.com iam.googleapis.com `
+  aiplatform.googleapis.com
 gcloud artifacts repositories create realtimevoice --repository-format=docker --location=$REGION
 
 gcloud iam service-accounts create realtimevoice-backend
@@ -163,6 +182,8 @@ $BUILD_SA    = "realtimevoice-build@$P.iam.gserviceaccount.com"
 
 gcloud secrets add-iam-policy-binding $SECRET `
   --member="serviceAccount:$BACKEND_SA" --role=roles/secretmanager.secretAccessor
+gcloud projects add-iam-policy-binding $P `
+  --member="serviceAccount:$BACKEND_SA" --role=roles/aiplatform.user
 gcloud storage buckets add-iam-policy-binding "gs://${P}_cloudbuild" `
   --member="serviceAccount:$BUILD_SA" --role=roles/storage.objectViewer
 gcloud artifacts repositories add-iam-policy-binding realtimevoice --location=$REGION `
@@ -180,7 +201,8 @@ Build and deploy the backend (private):
 gcloud builds submit backend --region=$REGION --config=deploy/cloudbuild.yaml `
   --substitutions=_IMAGE=$REPO/backend:v1
 gcloud run deploy realtimevoice-backend --region=$REGION --image=$REPO/backend:v1 `
-  --service-account=$BACKEND_SA --set-secrets="GEMINI_API_KEY=${SECRET}:latest" `
+  --service-account=$BACKEND_SA --set-secrets="GEMINI_API_KEY=${SECRET}:1" `
+  --set-env-vars="USE_VERTEX_AI=true,GOOGLE_CLOUD_PROJECT=$P,GOOGLE_CLOUD_LOCATION=global" `
   --no-allow-unauthenticated --timeout=3600 --concurrency=50 --memory=512Mi `
   --max-instances=5 --session-affinity
 gcloud run services add-iam-policy-binding realtimevoice-backend --region=$REGION `
@@ -204,7 +226,7 @@ The frontend's URL is printed at the end of the deploy.
 ### Redeploy
 
 Build a new image with a new tag, then point the service at it. `gcloud run deploy` with
-only `--image` keeps the service's other settings (service account, secret,
+only `--image` keeps the service's other settings (service account, secret, env vars,
 `BACKEND_URL`, access, timeouts).
 
 ```powershell
