@@ -1,0 +1,32 @@
+flowchart LR
+  subgraph Capture["1 · Capture  (browser)"]
+    direction TB
+    A([Speaker talks]):::start --> B[Mic captures<br/>16 kHz PCM audio]
+    B --> C{Translation<br/>playing?}:::decide
+    C -- Yes --> D[Send silence instead<br/>of mic audio]
+    C -- No --> E[Stream audio to backend<br/>over WebSocket]
+    D --> E
+  end
+
+  subgraph Translate["2 · Translate  (server)"]
+    direction TB
+    F[FastAPI forwards audio<br/>to the Live session] --> G[Gemini Live Translate<br/>detects language,<br/>translates phrase by phrase]:::gemini
+    G -. GoAway or drop:<br/>resume with handle .-> F
+    G --> H[Translated speech 24 kHz<br/>plus transcripts]
+  end
+
+  subgraph Playback["3 · Play back  (browser)"]
+    direction TB
+    I[Captions on screen,<br/>lines saved to log]
+    J[Hold the<br/>translated audio] --> K{Speaker paused<br/>for 2.5 s?}:::decide
+    K -- No, keep holding --> J
+    K -- Yes --> L[Play on loudspeaker,<br/>silent gaps trimmed]:::out
+    L --> M[Mic muted until<br/>0.7 s after playback]
+  end
+
+  Capture ==> Translate ==> Playback
+
+  classDef start fill:#111A2C,stroke:#111A2C,color:#F5F3EE
+  classDef decide fill:#FCE3C8,stroke:#C9772A,color:#111A2C
+  classDef gemini fill:#3FC1B0,stroke:#17776B,color:#111A2C
+  classDef out fill:#111A2C,stroke:#111A2C,color:#F5F3EE

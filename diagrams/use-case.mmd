@@ -1,0 +1,36 @@
+flowchart LR
+  Presenter((Presenter /<br/>operator)):::actor
+  Speaker((Speaker)):::actor
+
+  subgraph System["Realtime Voice Translator"]
+    direction TB
+    UC1([Choose language pair])
+    UC2([Start / stop listening])
+    UC3([Switch language mid-speech])
+    UC4([Speak, pausing after sentences])
+    UC8([Translate speech with Gemini Live]):::gemini
+    UC5([Hear translation on loudspeaker])
+    UC6([Read live captions])
+    UC7([Review transcript log])
+  end
+
+  Audience((Audience)):::actor
+  Organizer((Organizer)):::actor
+  Gemini((Gemini Live API)):::ext
+
+  Presenter --- UC1
+  Presenter --- UC2
+  Presenter --- UC3
+  Speaker --- UC4
+  UC4 -. includes .-> UC8
+  UC8 -. produces .-> UC5
+  UC8 -. produces .-> UC6
+  UC8 -. produces .-> UC7
+  Gemini --- UC8
+  UC5 --- Audience
+  UC6 --- Audience
+  UC7 --- Organizer
+
+  classDef actor fill:#111A2C,stroke:#111A2C,color:#F5F3EE
+  classDef gemini fill:#3FC1B0,stroke:#17776B,color:#111A2C
+  classDef ext fill:#FCE3C8,stroke:#C9772A,color:#111A2C

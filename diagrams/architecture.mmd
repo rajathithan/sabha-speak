@@ -1,0 +1,11 @@
+flowchart LR
+  Mic([Microphone]):::hw --> B
+  B["<b>Browser</b><br/>React 19 + Vite<br/><br/>Mic capture, PCM16 16 kHz<br/>Echo gate during playback<br/>Pause-aware playback queue<br/>Live captions, language picker"]:::tier
+  B <-- "WebSocket /ws<br/>audio + transcripts" --> S["<b>Backend</b><br/>Python, FastAPI + Uvicorn<br/><br/>Translator, google-genai SDK<br/>Session resumption<br/>Context-window compression"]:::tier
+  S <-- "Gemini Live API<br/>audio in, speech +<br/>transcripts out" --> G["<b>Gemini Live Translate</b><br/>Google Gemini API<br/><br/>Auto language detection<br/>Speech-to-speech translation<br/>Input + output transcription"]:::gemini
+  S --> Log[(logs/transcripts.log)]
+  B --> Spk([Loudspeaker]):::hw
+
+  classDef hw fill:#111A2C,stroke:#111A2C,color:#F5F3EE
+  classDef tier fill:#EAE6DC,stroke:#17776B,color:#111A2C
+  classDef gemini fill:#3FC1B0,stroke:#17776B,color:#111A2C

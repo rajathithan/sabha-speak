@@ -1,0 +1,27 @@
+flowchart LR
+  User([Browser<br/>mic + loudspeaker]):::hw
+
+  subgraph GCP["Google Cloud project"]
+    direction LR
+    FE["<b>Cloud Run · frontend</b><br/>public, unauthenticated<br/><br/>Node server<br/>serves the React SPA<br/>proxies /api and /ws<br/>adds an ID token"]:::tier
+    BE["<b>Cloud Run · backend</b><br/>private, IAM-protected<br/><br/>FastAPI + Uvicorn<br/>google-genai SDK<br/>session resumption"]:::tier
+    AR[("<b>Artifact Registry</b><br/>container images<br/>built by Cloud Build")]:::store
+    SM[("<b>Secret Manager</b><br/>Gemini API key")]:::store
+    LOG[("<b>Cloud Logging</b>")]:::store
+  end
+
+  G["<b>Gemini Live Translate</b><br/>Google Gemini API<br/><br/>speech-to-speech translation<br/>input + output transcription"]:::gemini
+
+  User <-- "HTTPS + WSS<br/>page, audio, captions" --> FE
+  FE <-- "WSS + ID token<br/>run.invoker" --> BE
+  BE <-- "Gemini Live API" --> G
+  FE -. "pulls image" .-> AR
+  BE -. "pulls image" .-> AR
+  BE -. "reads key" .-> SM
+  BE -. logs .-> LOG
+
+  classDef hw fill:#111A2C,stroke:#111A2C,color:#F5F3EE
+  classDef tier fill:#EAE6DC,stroke:#17776B,color:#111A2C
+  classDef gemini fill:#3FC1B0,stroke:#17776B,color:#111A2C
+  classDef store fill:#FCE3C8,stroke:#C9772A,color:#111A2C
+  style GCP fill:#FBFAF7,stroke:#17776B,stroke-dasharray:6 4,color:#17776B

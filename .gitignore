@@ -1,0 +1,35 @@
+# Secrets
+.env
+.env.*
+
+# Python virtual environment (the project root doubles as a uv venv)
+/Lib/
+/Scripts/
+/Include/
+/pyvenv.cfg
+/.lock
+/CACHEDIR.TAG
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Node / frontend build
+node_modules/
+frontend/dist/
+
+# Runtime output
+logs/
+
+# Private documents
+/Realtime-Voice-Translator-Idea-Deck.pdf
+
+# Editor / OS
+*.code-workspace
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+/Features-Slide.png
