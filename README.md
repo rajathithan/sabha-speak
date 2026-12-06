@@ -248,7 +248,7 @@ For the backend, replace `frontend` with `backend` in both commands.
 
 ## License
 
-Copyright (c) 2026 Rajathithan. All rights reserved.
+Copyright (c) 2026 Rajathithan Rajasekar. All rights reserved.
 
 This repository is public for viewing only. No license is granted: you may not copy,
 modify, distribute, deploy, or use this code or any part of it, commercially or
