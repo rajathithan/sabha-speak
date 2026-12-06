@@ -245,3 +245,14 @@ gcloud run deploy realtimevoice-frontend --region=$REGION --image=$REPO/frontend
 ```
 
 For the backend, replace `frontend` with `backend` in both commands.
+
+## License
+
+Copyright (c) 2026 Rajathithan. All rights reserved.
+
+This repository is public for viewing only. No license is granted: you may not copy,
+modify, distribute, deploy, or use this code or any part of it, commercially or
+otherwise, without the author's prior written permission. Judges of the Build with
+Gemini hackathon may view and run it for the purpose of evaluating the submission.
+
+To ask for permission, including for commercial use, open an issue on this repository.
